@@ -25,10 +25,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          UPSTREAM_VERSION=v4.9.133
+          UPSTREAM_VERSION=v4.9.136
           LINK="https://github.com/darkreader/darkreader/releases/download/${UPSTREAM_VERSION}/darkreader-chrome-mv3.zip"
           curl --fail --location --retry 4 --retry-all-errors --retry-delay 3 \
             --connect-timeout 20 -o "$RUNNER_TEMP/upstream.zip" "$LINK"
+          echo "4e4727b8a61f0ba54d218753963b94ccec703d3a920d1c9aba6fc3e36d767869  $RUNNER_TEMP/upstream.zip" | shasum -a 256 -c -
           mkdir -p "$RUNNER_TEMP/ExtensionReady"
           unzip -q "$RUNNER_TEMP/upstream.zip" -d "$RUNNER_TEMP/ExtensionReady"
           EXT="$RUNNER_TEMP/ExtensionReady"
@@ -60,7 +61,7 @@ jobs:
           PY
           curl --fail --location --retry 3 --retry-all-errors \
             -o "$EXT/UPSTREAM-LICENSE.txt" \
-            "https://raw.githubusercontent.com/darkreader/darkreader/v4.9.133/LICENSE"
+            "https://raw.githubusercontent.com/darkreader/darkreader/v4.9.136/LICENSE"
           test -s "$EXT/UPSTREAM-LICENSE.txt"
           # Replace ONLY the browser-action UI. The official Dark Reader
           # background engine, content scripts and website fixes stay intact.
@@ -175,8 +176,8 @@ jobs:
           data.setdefault("CFBundleIcons",{"CFBundlePrimaryIcon":{"CFBundleIconName":"AppIcon"}})
           data["CFBundleDisplayName"]="智夜"
           data["CFBundleDevelopmentRegion"]="zh_CN"
-          data["CFBundleShortVersionString"]="3.2.0"
-          data["CFBundleVersion"]="5"
+          data["CFBundleShortVersionString"]="3.3.0"
+          data["CFBundleVersion"]="6"
           p.write_bytes(plistlib.dumps(data))
           ext=list((app/"PlugIns").glob("*.appex"))
           assert len(ext)==1, f"Expected one Safari extension, got {len(ext)}"
@@ -184,8 +185,8 @@ jobs:
           ei=plistlib.loads(ep.read_bytes())
           ei["CFBundleDisplayName"]="智夜 · 网页夜间模式"
           ei["CFBundleDevelopmentRegion"]="zh_CN"
-          ei["CFBundleShortVersionString"]="3.2.0"
-          ei["CFBundleVersion"]="5"
+          ei["CFBundleShortVersionString"]="3.3.0"
+          ei["CFBundleVersion"]="6"
           ep.write_bytes(plistlib.dumps(ei))
           paths=[
             "manifest.json","inject/index.js","inject/fallback.js","inject/proxy.js",
@@ -204,7 +205,7 @@ jobs:
           assert "chrome.runtime.setUninstallURL(UNINSTALL_URL);" not in b
           import json
           m=json.loads((ext[0]/"manifest.json").read_text())
-          assert m["default_locale"]=="zh_CN" and m["version"]=="3.2.0"
+          assert m["default_locale"]=="zh_CN" and m["version"]=="3.3.0"
           assert m["action"]["default_popup"]=="ui/popup/index.html"
           for fn in ["dr_16.png","dr_48.png","dr_128.png","dr_active_19.png","dr_active_38.png","dr_active_light_19.png","dr_active_light_38.png"]:
               assert (ext[0]/"icons"/fn).stat().st_size>200

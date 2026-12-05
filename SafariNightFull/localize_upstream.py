@@ -16,7 +16,7 @@ m["short_name"]="智夜"
 m["description"]="iPhone Safari 智能网页夜间模式，支持自动深色、网站例外及显示调节。"
 m["default_locale"]="zh_CN"
 m["author"]="智夜（网页渲染核心基于 Dark Reader，保留 MIT 许可）"
-m["version"]="3.2.0"
+m["version"]="3.3.0"
 m["action"]["default_title"]="智夜 · 网页外观"
 m["action"]["default_popup"]="ui/popup/index.html"
 if "options_ui" in m:
