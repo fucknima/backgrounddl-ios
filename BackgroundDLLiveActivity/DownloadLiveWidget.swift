@@ -17,9 +17,9 @@ private func etaLabel(_ eta: Double?) -> String {
     let s = Int(eta.rounded())
     let h = s / 3600
     let m = (s % 3600) / 60
-    if h > 0 { return String(format: "预计 %dh %02dm", h, m) }
-    if m > 0 { return String(format: "预计 %dm", m) }
-    return "预计 \(s)s"
+    if h > 0 { return String(format: "预计 %d时%02d分", h, m) }
+    if m > 0 { return String(format: "预计 %d分%02d秒", m, s) }
+    return "预计 \(s)秒"
 }
 
 struct DownloadLiveWidget: Widget {

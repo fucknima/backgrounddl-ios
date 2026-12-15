@@ -25,14 +25,23 @@ final class ShareViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .systemBackground
-        preferredContentSize = CGSize(width: 360, height: 220)
+        view.backgroundColor = .systemGroupedBackground
+        preferredContentSize = CGSize(width: 360, height: 320)
+
+        let icon = UIImageView(image: UIImage(systemName: "arrow.down.circle.fill"))
+        icon.tintColor = .systemBlue
+        icon.contentMode = .scaleAspectFit
+        icon.heightAnchor.constraint(equalToConstant: 46).isActive = true
+
         titleText.font = .preferredFont(forTextStyle: .headline)
         titleText.text = "发送到后台下载"
+        titleText.textAlignment = .center
         subtitle.font = .preferredFont(forTextStyle: .subheadline)
-        subtitle.numberOfLines = 4
+        subtitle.numberOfLines = 0
         subtitle.textColor = .secondaryLabel
+        subtitle.textAlignment = .center
         subtitle.text = "正在读取链接…"
+
         done.setTitle("完成并打开 App", for: .normal)
         done.titleLabel?.font = .preferredFont(forTextStyle: .headline)
         done.setTitleColor(.white, for: .normal)
@@ -42,15 +51,29 @@ final class ShareViewController: UIViewController {
         done.alpha = 0.45
         done.isEnabled = false
         done.addTarget(self, action: #selector(finish), for: .touchUpInside)
-        let stack = UIStackView(arrangedSubviews: [titleText, subtitle, done])
+
+        let stack = UIStackView(arrangedSubviews: [icon, titleText, subtitle, done])
         stack.axis = .vertical
-        stack.spacing = 18
+        stack.spacing = 14
+        stack.setCustomSpacing(6, after: titleText)
+        stack.setCustomSpacing(20, after: subtitle)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(stack)
+
+        let card = UIView()
+        card.backgroundColor = .secondarySystemGroupedBackground
+        card.layer.cornerRadius = 24
+        card.layer.cornerCurve = .continuous
+        card.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(stack)
+        view.addSubview(card)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: view.layoutMarginsGuide.leadingAnchor, constant: 12),
-            stack.trailingAnchor.constraint(equalTo: view.layoutMarginsGuide.trailingAnchor, constant: -12),
-            stack.centerYAnchor.constraint(equalTo: view.centerYAnchor)
+            card.leadingAnchor.constraint(equalTo: view.layoutMarginsGuide.leadingAnchor, constant: 4),
+            card.trailingAnchor.constraint(equalTo: view.layoutMarginsGuide.trailingAnchor, constant: -4),
+            card.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            stack.topAnchor.constraint(equalTo: card.topAnchor, constant: 24),
+            stack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -22),
+            stack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 22),
+            stack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -22)
         ])
         importLink()
     }
@@ -148,8 +171,8 @@ final class ShareViewController: UIViewController {
         }
 
         show(stored
-             ? "已发送到「后台下载」\n点「完成」打开 App"
-             : "已复制链接到剪贴板\n点「完成」打开 App",
+             ? "已发送到「后台下载」\n点下方按钮打开 App"
+             : "已复制链接到剪贴板\n点下方按钮打开 App",
              success: true)
     }
 
@@ -157,6 +180,7 @@ final class ShareViewController: UIViewController {
         DispatchQueue.main.async {
             self.titleText.text = success ? "已添加到下载器" : "导入失败"
             self.subtitle.text = message
+            self.done.setTitle(success ? "完成并打开 App" : "完成", for: .normal)
             self.done.isEnabled = true
             self.done.alpha = 1
         }

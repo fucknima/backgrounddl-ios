@@ -147,7 +147,7 @@ final class BackgroundDownloader: NSObject, URLSessionDownloadDelegate {
     @MainActor
     func retryExisting(id: UUID) {
         guard let item = DownloadStore.shared.items.first(where: { $0.id == id }),
-              item.status != .cancelled, item.status != .completed else { return }
+              item.status != .completed, item.status != .running else { return }
         let task: URLSessionDownloadTask
         if let data = DownloadStore.shared.resumeData(for: id) {
             task = session.downloadTask(withResumeData: data)

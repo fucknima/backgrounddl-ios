@@ -178,6 +178,33 @@ jobs:
           assert rules["NSExtensionActivationSupportsWebURLWithMaxCount"] == 1
           print("PASS: clipboard auto-open, share text/webarchive parsing and pasteboard fallback")
           PY
+      - name: Validate browser editing, http parity and UI cleanup
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          content = Path("BackgroundDL/ContentView.swift").read_text()
+          browser = Path("BackgroundDL/BrowserView.swift").read_text()
+          models = Path("BackgroundDL/Models.swift").read_text()
+          share = Path("BackgroundDLShareExtension/ShareViewController.swift").read_text()
+          assert 'case active = "未完成"' in content
+          assert "拖放诊断" not in content
+          assert 'item.status == .completed ? "删除文件" : "移除"' in content
+          assert "BackgroundDownloader.shared.retryExisting(id: item.id)" in content
+          assert "localStorageBytes" in content
+          assert 'state.isSecure ? "lock.shield.fill" : "lock.open"' in browser
+          assert "isUserEditingAddress" in browser
+          assert "syncAddressFromWebView" in browser
+          assert ".glassEffect(.regular, in: Capsule())" in browser
+          assert "onUserInteraction" in browser
+          assert "func removeBookmark(url: String)" in browser
+          assert 'report("请输入有效的 HTTP(S) 网址。")' in browser
+          assert "输入或粘贴链接" in browser
+          assert "搜索或粘贴链接" not in browser
+          assert "%d时%02d分" in models
+          assert "%d分%02d秒" in models
+          assert 'done.setTitle(success ? "完成并打开 App" : "完成"' in share
+          print("PASS: browser editing/http parity, downloads retry parity and UI cleanup")
+          PY
       - name: Verify SceneDelegate cold start and URL routing
         run: |
           python3 - <<'PY'

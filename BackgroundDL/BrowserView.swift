@@ -14,11 +14,15 @@ final class BrowserState: ObservableObject {
     @Published var notice = ""
     @Published var loadURL: URL?
     @Published var isHome = true
+    @Published var isSecure = true
+    var isUserEditingAddress = false
+    var addressEditSubmitted = false
     weak var webView: WKWebView?
 
     func goHome() {
         webView?.stopLoading()
         isHome = true
+        isSecure = true
         address = ""
         loadURL = nil
         currentTitle = "主页"
@@ -28,9 +32,21 @@ final class BrowserState: ObservableObject {
 
     func loadSharedURL(_ url: URL) {
         isHome = false
+        isSecure = url.scheme?.lowercased() == "https"
         address = url.absoluteString
         loadURL = url
         webView?.load(URLRequest(url: url))
+    }
+
+    func syncAddressFromWebView() {
+        guard !isUserEditingAddress else { return }
+        if let url = webView?.url,
+           ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+            address = url.absoluteString
+            isSecure = url.scheme?.lowercased() == "https"
+        } else if isHome {
+            address = ""
+        }
     }
 
     func open() {
@@ -44,6 +60,7 @@ final class BrowserState: ObservableObject {
             return
         }
         isHome = false
+        isSecure = url.scheme?.lowercased() == "https"
         loadURL = url
         webView?.load(URLRequest(url: url))
     }
@@ -61,7 +78,10 @@ final class BrowserState: ObservableObject {
         if let url = view.url,
            ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
             isHome = false
-            address = url.absoluteString
+            isSecure = url.scheme?.lowercased() == "https"
+            if !isUserEditingAddress {
+                address = url.absoluteString
+            }
         }
     }
 }
@@ -85,10 +105,13 @@ struct BrowserView: View {
             if !state.notice.isEmpty { noticeCard }
             ZStack {
                 BrowserWebView(state: state, appearanceMode: webAppearanceMode,
-                           onScrollHideChange: onScrollHideChange)
+                           onScrollHideChange: onScrollHideChange,
+                           onUserInteraction: {
+                               if isEditingAddress { isEditingAddress = false }
+                           })
                 if state.isHome {
                     BrowserStartPage(open: { url in
-                        state.loadSharedURL(url)
+                        openExternally(url)
                     })
                 }
             }
@@ -103,13 +126,23 @@ struct BrowserView: View {
             if let sharedURL { state.loadSharedURL(sharedURL) }
         }
         .onChange(of: incomingLinkRevision) { _, _ in
-            if let sharedURL { state.loadSharedURL(sharedURL) }
+            if let sharedURL { openExternally(sharedURL) }
+        }
+        .onChange(of: isEditingAddress) { _, focused in
+            state.isUserEditingAddress = focused
+            if focused {
+                state.addressEditSubmitted = false
+            } else if !state.addressEditSubmitted {
+                state.syncAddressFromWebView()
+            } else {
+                state.addressEditSubmitted = false
+            }
         }
         .sheet(isPresented: $showHistory) {
             NavigationStack {
                 BrowserHistoryView(open: { url in
                     showHistory = false
-                    state.loadSharedURL(url)
+                    openExternally(url)
                 })
             }
         }
@@ -118,12 +151,32 @@ struct BrowserView: View {
         } message: { Text(state.message) }
     }
 
-    private var addressBar: some View {
+    @ViewBuilder private var addressBar: some View {
+        if #available(iOS 26.0, *) {
+            addressBarField
+                .glassEffect(.regular, in: Capsule())
+                .padding(.horizontal, 14)
+                .padding(.top, 6)
+                .padding(.bottom, 6)
+        } else {
+            addressBarField
+                .background(.regularMaterial, in: Capsule())
+                .overlay {
+                    Capsule().strokeBorder(AppTheme.border)
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, 6)
+                .padding(.bottom, 6)
+        }
+    }
+
+    private var addressBarField: some View {
         HStack(spacing: 9) {
-            Image(systemName: state.isHome ? "globe" : "lock.shield.fill")
+            Image(systemName: state.isHome ? "globe" : (state.isSecure ? "lock.shield.fill" : "lock.open"))
                 .font(.footnote.weight(.semibold))
-                .foregroundStyle(state.isHome ? Color.secondary : AppTheme.accent)
-            TextField("搜索或粘贴链接", text: $state.address)
+                .foregroundStyle(state.isHome ? Color.secondary : (state.isSecure ? AppTheme.accent : Color.orange))
+                .accessibilityLabel(state.isHome ? "主页" : (state.isSecure ? "安全连接" : "不安全的连接"))
+            TextField("输入或粘贴链接", text: $state.address)
                 .font(.subheadline)
                 .keyboardType(.URL)
                 .textInputAutocapitalization(.never)
@@ -153,7 +206,8 @@ struct BrowserView: View {
                 .accessibilityLabel("前往")
             }
             Menu {
-                if let url = state.webView?.url, url.scheme == "https" {
+                if let url = state.webView?.url,
+                   ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
                     Button {
                         library.toggleBookmark(url: url, title: state.currentTitle)
                     } label: {
@@ -161,13 +215,22 @@ struct BrowserView: View {
                               systemImage: library.isBookmarked(url) ? "star.slash" : "star")
                     }
                 }
-                Button { showHistory = true } label: {
+                Button {
+                    isEditingAddress = false
+                    showHistory = true
+                } label: {
                     Label("浏览历史", systemImage: "clock.arrow.circlepath")
                 }
-                Button { openDownloads() } label: {
+                Button {
+                    isEditingAddress = false
+                    openDownloads()
+                } label: {
                     Label("下载列表", systemImage: "arrow.down.circle")
                 }
-                Button { openSettings() } label: {
+                Button {
+                    isEditingAddress = false
+                    openSettings()
+                } label: {
                     Label("设置", systemImage: "gearshape")
                 }
                 Divider()
@@ -197,13 +260,6 @@ struct BrowserView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
-        .background(.regularMaterial, in: Capsule())
-        .overlay {
-            Capsule().strokeBorder(AppTheme.border)
-        }
-        .padding(.horizontal, 14)
-        .padding(.top, 6)
-        .padding(.bottom, 6)
     }
 
     private var noticeCard: some View {
@@ -257,8 +313,21 @@ struct BrowserView: View {
     }
 
     private func open() {
-        isEditingAddress = false
+        if isEditingAddress {
+            state.addressEditSubmitted = true
+            isEditingAddress = false
+        }
         state.open()
+    }
+
+    // Opening a link from the UI cancels an in-progress address edit; do not let
+    // focus loss restore the old URL over the incoming one.
+    private func openExternally(_ url: URL) {
+        if isEditingAddress {
+            state.addressEditSubmitted = true
+            isEditingAddress = false
+        }
+        state.loadSharedURL(url)
     }
 }
 
@@ -266,6 +335,7 @@ private struct BrowserWebView: UIViewRepresentable {
     @ObservedObject var state: BrowserState
     let appearanceMode: String
     let onScrollHideChange: (Bool) -> Void
+    let onUserInteraction: () -> Void
     @Environment(\.colorScheme) private var colorScheme
 
     // Inject at document start so sites with white backgrounds do not first paint an
@@ -376,7 +446,8 @@ private struct BrowserWebView: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator {
         Coordinator(state: state, appearanceMode: appearanceMode,
-                    systemDark: colorScheme == .dark, onScrollHideChange: onScrollHideChange)
+                    systemDark: colorScheme == .dark, onScrollHideChange: onScrollHideChange,
+                    onUserInteraction: onUserInteraction)
     }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -401,6 +472,11 @@ private struct BrowserWebView: UIViewRepresentable {
         browser.underPageBackgroundColor = .systemBackground
         state.webView = browser
         context.coordinator.observe(browser.scrollView)
+        let tap = UITapGestureRecognizer(target: context.coordinator,
+                                         action: #selector(Coordinator.webViewTapped))
+        tap.cancelsTouchesInView = false
+        tap.delegate = context.coordinator
+        browser.addGestureRecognizer(tap)
         if let url = state.loadURL { browser.load(URLRequest(url: url)) }
         return browser
     }
@@ -411,15 +487,17 @@ private struct BrowserWebView: UIViewRepresentable {
         context.coordinator.appearanceMode = appearanceMode
         context.coordinator.systemDark = colorScheme == .dark
         context.coordinator.onScrollHideChange = onScrollHideChange
+        context.coordinator.onUserInteraction = onUserInteraction
         context.coordinator.syncPageTheme(webView: browser)
     }
 
     @MainActor
-    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, UIGestureRecognizerDelegate {
         private let state: BrowserState
         var appearanceMode: String
         var systemDark: Bool
         var onScrollHideChange: (Bool) -> Void
+        var onUserInteraction: () -> Void
         private var lastAppearance = ""
         private var scrollObservation: NSKeyValueObservation?
         private var lastOffsetY: CGFloat = 0
@@ -427,19 +505,32 @@ private struct BrowserWebView: UIViewRepresentable {
         private var lastDirection: Int = 0
 
         init(state: BrowserState, appearanceMode: String, systemDark: Bool,
-             onScrollHideChange: @escaping (Bool) -> Void) {
+             onScrollHideChange: @escaping (Bool) -> Void,
+             onUserInteraction: @escaping () -> Void) {
             self.state = state
             self.appearanceMode = appearanceMode
             self.systemDark = systemDark
             self.onScrollHideChange = onScrollHideChange
+            self.onUserInteraction = onUserInteraction
+        }
+
+        @objc func webViewTapped() {
+            onUserInteraction()
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            true
         }
 
         func observe(_ scrollView: UIScrollView) {
             lastOffsetY = scrollView.contentOffset.y
             scrollObservation = scrollView.observe(\.contentOffset, options: [.new]) { [weak self] scroll, _ in
                 let y = scroll.contentOffset.y
+                let dragging = scroll.isDragging
                 DispatchQueue.main.async {
                     guard let self else { return }
+                    if dragging { self.onUserInteraction() }
                     let delta = y - self.lastOffsetY
                     self.lastOffsetY = y
                     if y <= 6 {
@@ -547,8 +638,13 @@ private struct BrowserWebView: UIViewRepresentable {
         }
 
         private func capture(_ original: URLRequest, suggestedName: String?, browser: WKWebView) {
-            guard let url = original.url, url.scheme?.lowercased() == "https", url.host != nil, url.user == nil, url.password == nil else {
+            guard let url = original.url, let scheme = url.scheme?.lowercased(),
+                  url.host != nil, url.user == nil, url.password == nil else {
                 state.report("该网页使用 blob:、data: 或其他临时下载协议，无法交给 iOS 后台下载。")
+                return
+            }
+            guard scheme == "https" else {
+                state.report("当前仅支持 HTTPS 下载链接，请改用 HTTPS 地址。")
                 return
             }
             guard (original.httpMethod ?? "GET").uppercased() == "GET" else {
@@ -623,7 +719,7 @@ final class BrowserLibrary: ObservableObject {
     }
     func isBookmarked(_ url: URL) -> Bool { bookmarks.contains { $0.url == url.absoluteString } }
     func toggleBookmark(url: URL, title: String) {
-        guard url.scheme?.lowercased() == "https" else { return }
+        guard ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return }
         if let index = bookmarks.firstIndex(where: { $0.url == url.absoluteString }) {
             bookmarks.remove(at: index)
         } else {
@@ -633,7 +729,7 @@ final class BrowserLibrary: ObservableObject {
         save(bookmarks, as: bookmarkKey)
     }
     func record(url: URL, title: String) {
-        guard url.scheme?.lowercased() == "https" else { return }
+        guard ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return }
         history.removeAll { $0.url == url.absoluteString }
         history.insert(BrowserEntry(url: url.absoluteString, title: title, visited: Date()), at: 0)
         if history.count > 150 { history.removeLast(history.count - 150) }
@@ -646,6 +742,10 @@ final class BrowserLibrary: ObservableObject {
     func deleteHistory(_ url: String) {
         history.removeAll { $0.url == url }
         save(history, as: historyKey)
+    }
+    func removeBookmark(url: String) {
+        bookmarks.removeAll { $0.url == url }
+        save(bookmarks, as: bookmarkKey)
     }
     private func save(_ entries: [BrowserEntry], as key: String) {
         if let data = try? JSONEncoder().encode(entries) {
@@ -671,6 +771,7 @@ private struct BrowserStartPage: View {
             .padding(.bottom, 96)
         }
         .background(AppTheme.pageBackground)
+        .scrollDismissesKeyboard(.immediately)
     }
 
     private var hero: some View {
@@ -733,6 +834,11 @@ private struct BrowserStartPage: View {
                         }
                     }
                     .buttonStyle(.plain)
+                    .contextMenu {
+                        Button("取消收藏", systemImage: "star.slash", role: .destructive) {
+                            library.removeBookmark(url: entry.url)
+                        }
+                    }
                 }
             }
         }
@@ -770,6 +876,11 @@ private struct BrowserStartPage: View {
                         .padding(.vertical, 11)
                     }
                     .buttonStyle(.plain)
+                    .contextMenu {
+                        Button("移除这条记录", systemImage: "trash", role: .destructive) {
+                            library.deleteHistory(entry.url)
+                        }
+                    }
                     if entry.id != library.history.prefix(8).last?.id {
                         Divider().padding(.leading, 54)
                     }
@@ -893,6 +1004,7 @@ private struct BrowserHistoryView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .scrollDismissesKeyboard(.immediately)
         .navigationTitle("浏览历史")
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $search, prompt: "查找历史记录")

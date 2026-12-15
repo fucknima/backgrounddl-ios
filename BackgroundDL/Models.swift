@@ -59,9 +59,9 @@ struct DownloadItem: Identifiable, Codable {
         let h = seconds / 3600
         let m = (seconds % 3600) / 60
         let s = seconds % 60
-        if h > 0 { return String(format: "%dh %02dm", h, m) }
-        if m > 0 { return String(format: "%dm %02ds", m, s) }
-        return "\(s)s"
+        if h > 0 { return String(format: "%d时%02d分", h, m) }
+        if m > 0 { return String(format: "%d分%02d秒", m, s) }
+        return "\(s)秒"
     }
 }
 

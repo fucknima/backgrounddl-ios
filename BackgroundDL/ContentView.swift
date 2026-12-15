@@ -54,7 +54,7 @@ struct ContentView: View {
                     .tag(MainTab.settings)
                     .toolbar(.hidden, for: .tabBar)
             }
-            .tint(.cyan)
+            .tint(AppTheme.accent)
             .toolbar(.hidden, for: .tabBar)
             .ignoresSafeArea(.container, edges: .bottom)
 
@@ -190,7 +190,7 @@ struct ContentView: View {
                 incomingRouter.receive(resolved, from: "App 内 onDrop")
             } else {
                 incomingRouter.note("拖放全部读取方式均失败")
-                linkError = "未能提取有效网址，请到「设置 → 拖放诊断」查看各读取方式的结果。"
+                linkError = "未能提取有效网址，请复制链接后再试，或直接在浏览器中打开。"
                 showLinkError = true
             }
         })
@@ -409,7 +409,7 @@ private enum DownloadSort: String, CaseIterable {
 
 private enum DownloadFilter: String, CaseIterable, Identifiable {
     case all = "全部"
-    case active = "进行中"
+    case active = "未完成"
     case completed = "已完成"
     var id: String { rawValue }
     func includes(_ item: DownloadItem) -> Bool {
@@ -614,7 +614,11 @@ private struct DownloadListView: View {
     @MainActor private func startDirectDownload() {
         let raw = link.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: raw), url.scheme?.lowercased() == "https", url.host != nil else {
-            show(DownloadError.invalidLink); return
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(350))
+                show(DownloadError.invalidLink)
+            }
+            return
         }
         let filename = url.lastPathComponent.isEmpty ? "下载文件" : url.lastPathComponent
         DownloadCoordinator.shared.enqueue(request: URLRequest(url: url), originalURL: raw, name: filename, source: .direct)
@@ -629,11 +633,7 @@ private struct DownloadListView: View {
         guard item.source == .direct else {
             show(DownloadError.unsupportedLink("此文件来自网页下载，请返回网页重新点击下载按钮。")); return
         }
-        guard let url = URL(string: item.originalURL), url.scheme == "https" else {
-            show(DownloadError.invalidLink); return
-        }
-        DownloadCoordinator.shared.enqueue(request: URLRequest(url: url), originalURL: item.originalURL,
-                                             name: item.filename, source: .direct)
+        BackgroundDownloader.shared.retryExisting(id: item.id)
     }
 
     @MainActor private func deleteImmediately(id: UUID, deleteFile: Bool) {
@@ -704,6 +704,7 @@ private final class DownloadTableController: UITableViewController {
         tableView.estimatedRowHeight = 120
         tableView.contentInset = UIEdgeInsets(top: 4, left: 0, bottom: 96, right: 0)
         tableView.showsVerticalScrollIndicator = false
+        tableView.keyboardDismissMode = .onDrag
     }
 
     func apply(items newItems: [DownloadItem]) {
@@ -747,7 +748,7 @@ private final class DownloadTableController: UITableViewController {
                             trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration? {
         let item = items[indexPath.row]
         let action = UIContextualAction(style: .destructive,
-                                        title: item.status == .completed ? "删除" : "移除") { [weak self] _, _, completion in
+                                        title: item.status == .completed ? "删除文件" : "移除") { [weak self] _, _, completion in
             guard let self else { completion(false); return }
             self.remove(item.id, item.status == .completed)
             completion(true)
@@ -853,14 +854,23 @@ private struct CompactDownloadRow: View {
         .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .onTapGesture(perform: openDetails)
         .contextMenu {
-            if item.status == .running { Button("暂停", action: pause) }
-            if item.status == .paused { Button("继续", action: resume) }
-            if item.status == .completed {
-                Button("重命名") { newName = item.savedFilename ?? item.filename; showRename = true }
+            if item.status == .running { Button("暂停", systemImage: "pause.fill", action: pause) }
+            if item.status == .paused { Button("继续", systemImage: "play.fill", action: resume) }
+            if item.status == .failed || item.status == .cancelled {
+                Button("重试", systemImage: "arrow.clockwise", action: retry)
             }
-            Button("仅移除记录") { remove(false) }
+            if item.status == .running || item.status == .paused {
+                Button("取消下载", systemImage: "xmark", role: .destructive, action: cancel)
+            }
             if item.status == .completed {
-                Button("删除本地文件与记录") { remove(true) }
+                Button("重命名", systemImage: "pencil") {
+                    newName = item.savedFilename ?? item.filename
+                    showRename = true
+                }
+            }
+            Button("仅移除记录", systemImage: "trash") { remove(false) }
+            if item.status == .completed {
+                Button("删除本地文件与记录", systemImage: "trash.fill", role: .destructive) { remove(true) }
             }
         }
         .alert("重命名文件", isPresented: $showRename) {
@@ -979,14 +989,14 @@ private struct DownloadDetailView: View {
                         VStack(alignment: .leading, spacing: 11) {
                             HStack(spacing: 12) {
                                 Image(systemName: item.status == .completed ? "checkmark.circle.fill" : "arrow.down.doc.fill")
-                                    .font(.system(size: 30)).foregroundStyle(.cyan)
+                                    .font(.system(size: 30)).foregroundStyle(AppTheme.accent)
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(item.filename).font(.headline).lineLimit(3)
                                     Text(statusLabel(item)).font(.caption).foregroundStyle(.secondary)
                                 }
                             }
                             if item.status == .running || item.status == .paused {
-                                ProgressView(value: item.fraction ?? 0).tint(.cyan)
+                                ProgressView(value: item.fraction ?? 0).tint(AppTheme.accent)
                                 HStack {
                                     Text(item.downloadedBytes.readableSize)
                                     Spacer()
@@ -1106,8 +1116,10 @@ private struct DownloadDetailView: View {
 
     private func diagnosticReport(_ item: DownloadItem) -> String {
         // Do not export signed URL query tokens, login cookies or credentials.
-        [
-            "BackgroundDL 2.0 下载诊断",
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
+        return [
+            "后台下载 \(version) (\(build)) · 下载诊断",
             "任务 ID: \(item.id.uuidString)",
             "文件: \(item.filename)",
             "网站: \(URL(string: item.originalURL)?.host ?? "未知")",
@@ -1148,11 +1160,12 @@ private struct DownloadSettingsView: View {
     @AppStorage("bgdl.notifyDownloads") private var notifyDownloads = false
     @AppStorage("bgdl.webAppearanceMode") private var webAppearanceMode = "auto"
     @State private var showHistoryClear = false
+    @State private var localStorageBytes: Int64?
 
-    private var localStorageBytes: Int64 {
+    private func refreshLocalStorageBytes() {
         let paths = (try? FileManager.default.contentsOfDirectory(at: DownloadStore.downloadFolder,
             includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey])) ?? []
-        return paths.reduce(Int64(0)) { sum, url in
+        localStorageBytes = paths.reduce(Int64(0)) { sum, url in
             sum + Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
         }
     }
@@ -1164,7 +1177,7 @@ private struct DownloadSettingsView: View {
                     HStack(spacing: 12) {
                         Image(systemName: "arrow.down.circle.fill")
                             .font(.title2)
-                            .foregroundStyle(.cyan)
+                            .foregroundStyle(AppTheme.accent)
                         VStack(alignment: .leading, spacing: 2) {
                             Text("后台下载").font(.headline)
                             Text("版本 \(appVersion)").font(.caption).foregroundStyle(.secondary)
@@ -1173,7 +1186,7 @@ private struct DownloadSettingsView: View {
                     }
                     Divider()
                     HStack(spacing: 0) {
-                        statCell("已保存", localStorageBytes.readableSize)
+                        statCell("已保存", localStorageBytes?.readableSize ?? "—")
                         Divider().frame(height: 36)
                         statCell("已完成", "\(store.completedCount)")
                         Divider().frame(height: 36)
@@ -1194,10 +1207,10 @@ private struct DownloadSettingsView: View {
                         }
                         .pickerStyle(.menu)
                         .labelsHidden()
-                        .tint(.cyan)
+                        .tint(AppTheme.accent)
                     }
                     Toggle("下载完成和失败通知", isOn: $notifyDownloads)
-                        .tint(.cyan)
+                        .tint(AppTheme.accent)
                         .onChange(of: notifyDownloads) { _, enabled in
                             if enabled { DownloadNotifications.requestPermission() }
                         }
@@ -1215,7 +1228,7 @@ private struct DownloadSettingsView: View {
                         }
                         .pickerStyle(.menu)
                         .labelsHidden()
-                        .tint(.cyan)
+                        .tint(AppTheme.accent)
                     }
                     Button(role: .destructive) {
                         showHistoryClear = true
@@ -1237,6 +1250,12 @@ private struct DownloadSettingsView: View {
         }
         .background(AppTheme.pageBackground)
         .navigationTitle("设置")
+        .task { refreshLocalStorageBytes() }
+        .onChange(of: store.completedCount) { _, _ in refreshLocalStorageBytes() }
+        .onChange(of: store.items.count) { _, _ in refreshLocalStorageBytes() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            refreshLocalStorageBytes()
+        }
         .confirmationDialog("清除浏览历史？", isPresented: $showHistoryClear) {
             Button("清除历史", role: .destructive) { BrowserLibrary.shared.clearHistory() }
         }
