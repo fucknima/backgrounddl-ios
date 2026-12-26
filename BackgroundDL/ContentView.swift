@@ -682,6 +682,16 @@ private struct NativeDownloadList: UIViewControllerRepresentable {
     }
 }
 
+private final class DownloadCell: UITableViewCell {
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        // UIHostingConfiguration keeps the previous SwiftUI hosting view's height
+        // when a cell is reused for a row with a different height. Clearing the
+        // configuration forces a fresh measurement for the next item.
+        contentConfiguration = nil
+    }
+}
+
 private final class DownloadTableController: UITableViewController {
     var pause: (UUID) -> Void = { _ in }
     var resume: (UUID) -> Void = { _ in }
@@ -693,10 +703,11 @@ private final class DownloadTableController: UITableViewController {
 
     private var items: [DownloadItem] = []
     private var lastIDs: [UUID] = []
+    private var lastLayoutKeys: [UUID: String] = [:]
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "row")
+        tableView.register(DownloadCell.self, forCellReuseIdentifier: "row")
         tableView.separatorStyle = .none
         tableView.contentInsetAdjustmentBehavior = .never
         tableView.backgroundColor = .clear
@@ -708,11 +719,32 @@ private final class DownloadTableController: UITableViewController {
     }
 
     func apply(items newItems: [DownloadItem]) {
+        let oldIDs = items.map(\.id)
+        let newIDs = newItems.map(\.id)
+        let oldLayoutKeys = lastLayoutKeys
         items = newItems
-        let ids = newItems.map(\.id)
-        guard ids != lastIDs else { return }
-        lastIDs = ids
-        tableView.reloadData()
+        lastLayoutKeys = Dictionary(uniqueKeysWithValues: newItems.map {
+            ($0.id, "\($0.status.rawValue)|\($0.filename)|\($0.savedFilename ?? "")")
+        })
+
+        if newIDs != oldIDs {
+            lastIDs = newIDs
+            tableView.reloadData()
+            return
+        }
+
+        // Same rows, but a status or filename change can change the row height
+        // (progress bar appears/disappears, title wraps differently). Reload only
+        // those rows so the self-sizing cell re-measures.
+        var changed: [IndexPath] = []
+        for (index, item) in newItems.enumerated() {
+            if let old = oldLayoutKeys[item.id], old != lastLayoutKeys[item.id] {
+                changed.append(IndexPath(row: index, section: 0))
+            }
+        }
+        if !changed.isEmpty {
+            tableView.reloadRows(at: changed, with: .none)
+        }
     }
 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
@@ -737,6 +769,7 @@ private final class DownloadTableController: UITableViewController {
                             remove: remove,
                             openDetails: openDetails,
                             rename: rename)
+                .id(id)
                 .padding(.horizontal, AppTheme.pagePadding)
                 .padding(.vertical, 5)
         }

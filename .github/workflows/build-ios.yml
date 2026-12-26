@@ -191,6 +191,11 @@ jobs:
           assert 'item.status == .completed ? "删除文件" : "移除"' in content
           assert "BackgroundDownloader.shared.retryExisting(id: item.id)" in content
           assert "localStorageBytes" in content
+          assert "DownloadCell" in content
+          assert "contentConfiguration = nil" in content
+          assert ".id(id)" in content
+          assert "lastLayoutKeys" in content
+          assert "reloadRows(at: changed" in content
           assert 'state.isSecure ? "lock.shield.fill" : "lock.open"' in browser
           assert "isUserEditingAddress" in browser
           assert "syncAddressFromWebView" in browser
