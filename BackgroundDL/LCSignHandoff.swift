@@ -156,6 +156,7 @@ private final class LoopbackIPAServer {
     private var startContinuation: CheckedContinuation<UInt16, Error>?
     private var finishedStarting = false
     private var stopped = false
+    private var startAttempt = 0
 
     init(fileURL: URL, filename: String) throws {
         let values = try fileURL.resourceValues(forKeys: [.fileSizeKey])
@@ -192,29 +193,13 @@ private final class LoopbackIPAServer {
                     return
                 }
                 self.startContinuation = continuation
-                do {
-                    let parameters = NWParameters.tcp
-                    parameters.allowLocalEndpointReuse = true
-                    parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
-                    let listener = try NWListener(using: parameters)
-                    self.listener = listener
-                    listener.newConnectionHandler = { [weak self] connection in
-                        self?.accept(connection)
-                    }
-                    listener.stateUpdateHandler = { [weak self] state in
-                        self?.listenerStateChanged(state)
-                    }
-                    listener.start(queue: self.queue)
-                } catch {
-                    self.finishStart(.failure(error))
-                }
+                self.beginListener(attempt: 0)
             }
         }
     }
 
     func stop() {
-        queue.async { [weak self] in
-            guard let self else { return }
+        queue.async {
             self.stopped = true
             if let continuation = self.startContinuation {
                 self.startContinuation = nil
@@ -231,17 +216,59 @@ private final class LoopbackIPAServer {
         }
     }
 
-    private func listenerStateChanged(_ state: NWListener.State) {
+    private func beginListener(attempt: Int) {
+        startAttempt += 1
+        let token = startAttempt
+        let parameters = NWParameters.tcp
+        parameters.allowLocalEndpointReuse = true
+        switch attempt {
+        case 0:
+            // Bind explicitly to IPv4 loopback so the IPA is never exposed to the LAN.
+            parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
+        case 1:
+            parameters.requiredInterfaceType = .loopback
+        default:
+            break
+        }
+        do {
+            let listener = try NWListener(using: parameters)
+            self.listener = listener
+            listener.newConnectionHandler = { [weak self] connection in
+                self?.accept(connection)
+            }
+            listener.stateUpdateHandler = { [weak self] state in
+                self?.listenerStateChanged(state, token: token, attempt: attempt)
+            }
+            listener.start(queue: queue)
+        } catch {
+            handleListenerStartFailure(error, attempt: attempt)
+        }
+    }
+
+    private func handleListenerStartFailure(_ error: Error, attempt: Int) {
+        guard !finishedStarting, !stopped else { return }
+        startAttempt += 1
+        listener?.cancel()
+        listener = nil
+        if attempt < 2 {
+            beginListener(attempt: attempt + 1)
+        } else {
+            finishStart(.failure(error))
+        }
+    }
+
+    private func listenerStateChanged(_ state: NWListener.State, token: Int, attempt: Int) {
+        guard token == startAttempt, !finishedStarting else { return }
         switch state {
         case .ready:
             guard let port = listener?.port?.rawValue else {
-                finishStart(.failure(NSError(domain: "BackgroundDL.LCSignHandoff", code: 5,
-                    userInfo: [NSLocalizedDescriptionKey: "无法获取本地端口。"])))
+                handleListenerStartFailure(NSError(domain: "BackgroundDL.LCSignHandoff", code: 5,
+                    userInfo: [NSLocalizedDescriptionKey: "无法获取本地端口。"]), attempt: attempt)
                 return
             }
             finishStart(.success(port))
         case .failed(let error):
-            finishStart(.failure(error))
+            handleListenerStartFailure(error, attempt: attempt)
         case .cancelled:
             finishStart(.failure(NSError(domain: "BackgroundDL.LCSignHandoff", code: 6,
                 userInfo: [NSLocalizedDescriptionKey: "本地端口已关闭。"])))
@@ -341,9 +368,8 @@ private final class LoopbackIPAServer {
                 var response = "HTTP/1.1 416 Range Not Satisfiable\r\n"
                 response += "Content-Range: bytes */\(fileSize)\r\n"
                 response += "Content-Length: 0\r\nConnection: close\r\n\r\n"
-                connection.send(content: Data(response.utf8), completion: .contentProcessed { _ in
-                    connection.cancel()
-                })
+                connection.send(content: Data(response.utf8), contentContext: .finalMessage, isComplete: true,
+                                completion: .contentProcessed { _ in connection.cancel() })
                 return
             }
             range = parsed
@@ -380,7 +406,8 @@ private final class LoopbackIPAServer {
             respondError(connection, status: "500 Internal Server Error")
             return
         }
-        connection.send(content: headerData, completion: .contentProcessed { [weak self] error in
+        connection.send(content: headerData, contentContext: .defaultMessage, isComplete: false,
+                        completion: .contentProcessed { [weak self] error in
             guard error == nil, let self else {
                 try? handle.close()
                 connection.cancel()
@@ -403,7 +430,8 @@ private final class LoopbackIPAServer {
             connection.cancel()
             return
         }
-        connection.send(content: data, completion: .contentProcessed { [weak self] error in
+        connection.send(content: data, contentContext: .defaultMessage, isComplete: false,
+                        completion: .contentProcessed { [weak self] error in
             guard error == nil, let self else {
                 try? handle.close()
                 connection.cancel()
@@ -415,9 +443,8 @@ private final class LoopbackIPAServer {
 
     private func respondError(_ connection: NWConnection, status: String) {
         let response = "HTTP/1.1 \(status)\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-        connection.send(content: Data(response.utf8), completion: .contentProcessed { _ in
-            connection.cancel()
-        })
+        connection.send(content: Data(response.utf8), contentContext: .finalMessage, isComplete: true,
+                        completion: .contentProcessed { _ in connection.cancel() })
     }
 
     private static func parseRange(_ header: String, size: UInt64) -> (start: UInt64, end: UInt64)? {
