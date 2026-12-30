@@ -2,6 +2,10 @@ import Foundation
 import Network
 import UIKit
 
+private let lcsignURLSafeASCII = CharacterSet(
+    charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~"
+)
+
 enum LCSignHandoffError: LocalizedError {
     case notInstalled
     case fileMissing
@@ -91,16 +95,10 @@ final class LCSignHandoff {
     static func deepLink(localURL: URL, name: String) -> URL {
         // The loopback URL is pure ASCII (token + download.ipa). Encode the name
         // strictly so characters like & or % cannot break LCSign's query parsing.
-        let encodedName = name.addingPercentEncoding(withAllowedCharacters: queryValueAllowed) ?? "download.ipa"
+        let encodedName = name.addingPercentEncoding(withAllowedCharacters: lcsignURLSafeASCII) ?? "download.ipa"
         let raw = "loadcontroller://import?url=\(localURL.absoluteString)&name=\(encodedName)"
         return URL(string: raw) ?? URL(string: "loadcontroller://import")!
     }
-
-    private static let queryValueAllowed: CharacterSet = {
-        var set = CharacterSet.alphanumerics
-        set.insert(charactersIn: "-._~")
-        return set
-    }()
 
     private func beginBackgroundTask(for expectedGeneration: Int) {
         endBackgroundTask()
@@ -473,9 +471,7 @@ private final class LoopbackIPAServer {
     }
 
     private static func headerEncoded(_ value: String) -> String {
-        var allowed = CharacterSet.alphanumerics
-        allowed.insert(charactersIn: "-._~")
-        return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? "download.ipa"
+        value.addingPercentEncoding(withAllowedCharacters: lcsignURLSafeASCII) ?? "download.ipa"
     }
 
     private static func isLoopback(_ endpoint: NWEndpoint) -> Bool {

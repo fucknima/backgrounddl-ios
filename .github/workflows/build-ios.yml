@@ -232,7 +232,7 @@ jobs:
           assert "loadcontroller://import?url=" in handoff
           assert "&name=" in handoff
           assert "/download.ipa" in handoff
-          assert "queryValueAllowed" in handoff
+          assert "lcsignURLSafeASCII" in handoff
           assert "127.0.0.1" in handoff
           assert "beginBackgroundTask" in handoff
           assert "NWListener" in handoff
