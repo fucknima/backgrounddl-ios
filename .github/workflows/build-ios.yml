@@ -229,8 +229,10 @@ jobs:
           assert "isIPAFile" in models
           assert "loadcontroller" in handoff
           assert 'components.host = "import"' in handoff
-          assert 'URLQueryItem(name: "url"' in handoff
-          assert 'URLQueryItem(name: "name"' in handoff
+          assert "loadcontroller://import?url=" in handoff
+          assert "&name=" in handoff
+          assert "/download.ipa" in handoff
+          assert "queryValueAllowed" in handoff
           assert "127.0.0.1" in handoff
           assert "beginBackgroundTask" in handoff
           assert "NWListener" in handoff

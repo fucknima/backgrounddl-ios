@@ -89,15 +89,18 @@ final class LCSignHandoff {
     }
 
     static func deepLink(localURL: URL, name: String) -> URL {
-        var components = URLComponents()
-        components.scheme = "loadcontroller"
-        components.host = "import"
-        components.queryItems = [
-            URLQueryItem(name: "url", value: localURL.absoluteString),
-            URLQueryItem(name: "name", value: name)
-        ]
-        return components.url ?? URL(string: "loadcontroller://import")!
+        // The loopback URL is pure ASCII (token + download.ipa). Encode the name
+        // strictly so characters like & or % cannot break LCSign's query parsing.
+        let encodedName = name.addingPercentEncoding(withAllowedCharacters: queryValueAllowed) ?? "download.ipa"
+        let raw = "loadcontroller://import?url=\(localURL.absoluteString)&name=\(encodedName)"
+        return URL(string: raw) ?? URL(string: "loadcontroller://import")!
     }
+
+    private static let queryValueAllowed: CharacterSet = {
+        var set = CharacterSet.alphanumerics
+        set.insert(charactersIn: "-._~")
+        return set
+    }()
 
     private func beginBackgroundTask(for expectedGeneration: Int) {
         endBackgroundTask()
@@ -176,8 +179,8 @@ private final class LoopbackIPAServer {
         components.scheme = "http"
         components.host = "127.0.0.1"
         components.port = Int(port)
-        components.path = "/\(token)/\(filename)"
-        return components.url ?? URL(string: "http://127.0.0.1:\(port)/\(token)")!
+        components.path = "/\(token)/download.ipa"
+        return components.url ?? URL(string: "http://127.0.0.1:\(port)/\(token)/download.ipa")!
     }
 
     func start() async throws -> UInt16 {
@@ -424,7 +427,7 @@ private final class LoopbackIPAServer {
                             completion: .contentProcessed { _ in connection.cancel() })
             return
         }
-        let chunkLength = Int(min(remaining, 1024 * 1024))
+        let chunkLength = Int(min(remaining, 2 * 1024 * 1024))
         guard let data = try? handle.read(upToCount: chunkLength), !data.isEmpty else {
             try? handle.close()
             connection.cancel()
