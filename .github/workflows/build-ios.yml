@@ -210,6 +210,32 @@ jobs:
           assert 'done.setTitle(success ? "完成并打开 App" : "完成"' in share
           print("PASS: browser editing/http parity, downloads retry parity and UI cleanup")
           PY
+      - name: Validate LCSign handoff
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import plistlib
+          content = Path("BackgroundDL/ContentView.swift").read_text()
+          models = Path("BackgroundDL/Models.swift").read_text()
+          handoff = Path("BackgroundDL/LCSignHandoff.swift").read_text()
+          info = plistlib.loads(Path("BackgroundDL/Info.plist").read_bytes())
+          assert "loadcontroller" in info["LSApplicationQueriesSchemes"]
+          assert "NSLocalNetworkUsageDescription" in info
+          assert "LCSignHandoff.shared.handOff" in content
+          assert "用 LCSign 签名" in content
+          assert "canSignWithLCSign" in content
+          assert "signIPA" in content
+          assert "canSendToLCSign" in models
+          assert "isIPAFile" in models
+          assert "loadcontroller" in handoff
+          assert 'components.host = "import"' in handoff
+          assert 'URLQueryItem(name: "url"' in handoff
+          assert 'URLQueryItem(name: "name"' in handoff
+          assert "127.0.0.1" in handoff
+          assert "beginBackgroundTask" in handoff
+          assert "NWListener" in handoff
+          print("PASS: completed IPA hands off to LCSign via loopback URL scheme")
+          PY
       - name: Verify SceneDelegate cold start and URL routing
         run: |
           python3 - <<'PY'

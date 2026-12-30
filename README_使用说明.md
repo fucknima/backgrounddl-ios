@@ -276,3 +276,11 @@ GitHub Actions 包含 `Tests/main.swift` 测试 HTTP Content-Range 解析、19.9
 
 - 下载列表单元格复用前清空 `UIHostingConfiguration`，并给 SwiftUI 行加 `.id(id)`，避免新任务复用已完成行的高度，导致卡片底部被裁切、进度条和速度行消失。
 - 任务状态或文件名变化时只重载对应行，让自适应高度重新测量；进度回调仍不触发整表刷新。
+
+## 2.6.0 · 已完成 IPA 一键交给 LCSign
+
+- 下载列表中已完成的 `.ipa` / `.tipa`，点击整行直接发送到 LCSign；其他类型和未完成任务点击仍进入任务详情。行内「…」、长按菜单和任务详情页也增加了「用 LCSign 签名」。
+- LCSign 的 `loadcontroller://import` 只接受 http(s) URL，不接受 `file://`。App 在 127.0.0.1 上启动临时随机路径 HTTP 服务，把本地 IPA 提供给 LCSign 拉取，不重新走公网下载，也不依赖 App Group。
+- 通过 LCSign 文档中的 `loadcontroller://import?url=…&name=…` 调用；Info.plist 声明 `LSApplicationQueriesSchemes=loadcontroller`，未安装 LCSign 时会给出提示。
+- 打开 LCSign 前申请后台任务保活，传输完成后服务最多保留 90 秒自动关闭；连续签下一个文件会替换旧服务。
+- 增加 `NSLocalNetworkUsageDescription`（仅用于本机回环地址传输）。

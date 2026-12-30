@@ -17,9 +17,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>2.5.1</string>
+	<string>2.6.0</string>
 	<key>CFBundleVersion</key>
-	<string>43</string>
+	<string>44</string>
 	<!-- Via 1.9.0, signed with the same certificate, has no document types:
          web URLs are handled as URL schemes with the Editor role. -->
 	<key>CFBundleURLTypes</key>
@@ -45,6 +45,12 @@
 	</dict>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>loadcontroller</string>
+	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>用于在本机回环地址向 LCSign 传输已下载的 IPA，不会访问局域网中的其他设备。</string>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>

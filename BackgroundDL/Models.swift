@@ -65,6 +65,18 @@ struct DownloadItem: Identifiable, Codable {
     }
 }
 
+extension DownloadItem {
+    var isIPAFile: Bool {
+        let name = savedFilename ?? filename
+        let ext = URL(fileURLWithPath: name).pathExtension.lowercased()
+        return ext == "ipa" || ext == "tipa"
+    }
+
+    var canSendToLCSign: Bool {
+        status == .completed && isIPAFile
+    }
+}
+
 struct TaskMarker: Codable {
     let id: UUID
     let filename: String

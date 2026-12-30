@@ -467,7 +467,8 @@ private struct DownloadListView: View {
                     },
                     remove: { id, deleteFile in deleteImmediately(id: id, deleteFile: deleteFile) },
                     openDetails: { selectedDetail = DetailSelection(id: $0) },
-                    rename: { id, name in try store.renameCompleted(id: id, to: name) }
+                    rename: { id, name in try store.renameCompleted(id: id, to: name) },
+                    signIPA: { signWithLCSign(id: $0) }
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -647,6 +648,18 @@ private struct DownloadListView: View {
     @MainActor private func clearCompleted(_ deleteFiles: Bool) {
         do { try store.clearCompleted(deleteFiles: deleteFiles) } catch { show(error) }
     }
+
+    @MainActor private func signWithLCSign(id: UUID) {
+        guard let item = store.items.first(where: { $0.id == id }),
+              let file = store.fileURL(for: item) else {
+            show(LCSignHandoffError.fileMissing)
+            return
+        }
+        let filename = item.savedFilename ?? item.filename
+        LCSignHandoff.shared.handOff(fileURL: file, filename: filename) { result in
+            if case .failure(let error) = result { show(error) }
+        }
+    }
     private func show(_ error: Error) { alertMessage = error.localizedDescription; showAlert = true }
 }
 
@@ -659,6 +672,7 @@ private struct NativeDownloadList: UIViewControllerRepresentable {
     let remove: (UUID, Bool) -> Void
     let openDetails: (UUID) -> Void
     let rename: (UUID, String) throws -> Void
+    let signIPA: (UUID) -> Void
 
     func makeUIViewController(context: Context) -> DownloadTableController {
         let controller = DownloadTableController()
@@ -678,6 +692,7 @@ private struct NativeDownloadList: UIViewControllerRepresentable {
         controller.remove = remove
         controller.openDetails = openDetails
         controller.rename = rename
+        controller.signIPA = signIPA
         controller.apply(items: items)
     }
 }
@@ -700,6 +715,7 @@ private final class DownloadTableController: UITableViewController {
     var remove: (UUID, Bool) -> Void = { _, _ in }
     var openDetails: (UUID) -> Void = { _ in }
     var rename: (UUID, String) throws -> Void = { _, _ in }
+    var signIPA: (UUID) -> Void = { _ in }
 
     private var items: [DownloadItem] = []
     private var lastIDs: [UUID] = []
@@ -760,6 +776,7 @@ private final class DownloadTableController: UITableViewController {
         let pause = self.pause, resume = self.resume, cancel = self.cancel
         let retry = self.retry, remove = self.remove, openDetails = self.openDetails
         let rename = self.rename
+        let signIPA = self.signIPA
         cell.contentConfiguration = UIHostingConfiguration {
             LiveDownloadRow(id: id,
                             pause: pause,
@@ -768,7 +785,8 @@ private final class DownloadTableController: UITableViewController {
                             retry: retry,
                             remove: remove,
                             openDetails: openDetails,
-                            rename: rename)
+                            rename: rename,
+                            signIPA: signIPA)
                 .id(id)
                 .padding(.horizontal, AppTheme.pagePadding)
                 .padding(.vertical, 5)
@@ -803,6 +821,9 @@ private struct CompactDownloadRow: View {
     let remove: (Bool) -> Void
     let openDetails: () -> Void
     let rename: (String) throws -> Void
+    let signIPA: () -> Void
+
+    private var canSignWithLCSign: Bool { item.canSendToLCSign && fileURL != nil }
 
     @State private var showRename = false
     @State private var newName = ""
@@ -853,6 +874,9 @@ private struct CompactDownloadRow: View {
                 if item.status == .failed || item.status == .cancelled { Button("重试", systemImage: "arrow.clockwise", action: retry) }
                 if item.status == .running || item.status == .paused { Button("取消下载", systemImage: "xmark", role: .destructive, action: cancel) }
                 if item.status == .completed {
+                    if canSignWithLCSign {
+                        Button { signIPA() } label: { Label("用 LCSign 签名", systemImage: "signature") }
+                    }
                     Button { newName = item.savedFilename ?? item.filename; showRename = true } label: {
                         Label("重命名", systemImage: "pencil")
                     }
@@ -885,8 +909,14 @@ private struct CompactDownloadRow: View {
                 .strokeBorder(AppTheme.border)
         }
         .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .onTapGesture(perform: openDetails)
+        .onTapGesture {
+            if canSignWithLCSign { signIPA() } else { openDetails() }
+        }
         .contextMenu {
+            if canSignWithLCSign {
+                Button("用 LCSign 签名", systemImage: "signature") { signIPA() }
+            }
+            Button("任务详情", systemImage: "info.circle") { openDetails() }
             if item.status == .running { Button("暂停", systemImage: "pause.fill", action: pause) }
             if item.status == .paused { Button("继续", systemImage: "play.fill", action: resume) }
             if item.status == .failed || item.status == .cancelled {
@@ -983,6 +1013,7 @@ private struct LiveDownloadRow: View {
     let remove: (UUID, Bool) -> Void
     let openDetails: (UUID) -> Void
     let rename: (UUID, String) throws -> Void
+    let signIPA: (UUID) -> Void
 
     var body: some View {
         if let item = store.items.first(where: { $0.id == id }) {
@@ -994,7 +1025,8 @@ private struct LiveDownloadRow: View {
                                retry: { retry(id) },
                                remove: { deleteFile in remove(id, deleteFile) },
                                openDetails: { openDetails(id) },
-                               rename: { name in try rename(id, name) })
+                               rename: { name in try rename(id, name) },
+                               signIPA: { signIPA(id) })
         }
     }
 }
@@ -1089,6 +1121,11 @@ private struct DownloadDetailView: View {
                         }
                         if let file = store.fileURL(for: item),
                            FileManager.default.fileExists(atPath: file.path) {
+                            if item.canSendToLCSign {
+                                Button { signWithLCSign(item, file: file) } label: {
+                                    Label("用 LCSign 签名", systemImage: "signature")
+                                }
+                            }
                             Button { previewURL = file } label: { Label("预览文件", systemImage: "eye") }
                             ShareLink(item: file) { Label("分享文件", systemImage: "square.and.arrow.up") }
                             Button {
@@ -1172,6 +1209,13 @@ private struct DownloadDetailView: View {
             BackgroundDownloader.shared.retryExisting(id: item.id)
         } else {
             display(DownloadError.unsupportedLink("网页下载链接可能包含临时授权，请返回浏览器重新点击下载。"))
+        }
+    }
+
+    @MainActor private func signWithLCSign(_ item: DownloadItem, file: URL) {
+        let filename = item.savedFilename ?? item.filename
+        LCSignHandoff.shared.handOff(fileURL: file, filename: filename) { result in
+            if case .failure(let error) = result { display(error) }
         }
     }
 
