@@ -142,7 +142,11 @@ final class LCSignHandoff {
         let cleaned = trimmed.components(separatedBy: CharacterSet(charactersIn: "/\\:\0\r\n"))
             .joined(separator: "_")
         guard !cleaned.isEmpty, cleaned != ".", cleaned != ".." else { return "下载文件.ipa" }
-        return String(cleaned.prefix(180))
+        guard cleaned.count > 180 else { return cleaned }
+        let ext = URL(fileURLWithPath: cleaned).pathExtension
+        let suffix = ext.isEmpty ? "" : "." + ext
+        let base = suffix.isEmpty ? cleaned : String(cleaned.dropLast(suffix.count))
+        return String(base.prefix(max(1, 180 - suffix.count))) + suffix
     }
 }
 
